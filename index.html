@@ -319,7 +319,7 @@
     analyser.smoothingTimeConstant = 0.78;
     analyser.connect(audioCtx.destination);
     freqData = new Uint8Array(analyser.frequencyBinCount);
-    timeData = new Uint8Array(analyser.fftSize);
+    timeData = new Uint8Array(analyser.fftSize).fill(128); // 128 = silence center
   }
 
   async function loadFile(file) {
@@ -583,8 +583,8 @@
       const segs = 120;
       for (let i = 0; i <= segs; i++) {
         const ang = (i / segs) * Math.PI * 2 + rotation * (r % 2 ? -1 : 1);
-        const wobIdx = (i * 3) % timeData.length;
-        const wob = timeData ? ((timeData[wobIdx] - 128) / 128) : 0;
+        // timeData is null until a file is loaded — guard BEFORE indexing
+        const wob = timeData ? ((timeData[(i * 3) % timeData.length] - 128) / 128) : 0;
         const rr = radius + wob * (6 + band * 26);
         const x = CX + Math.cos(ang) * rr;
         const y = CY + Math.sin(ang) * rr;
@@ -660,9 +660,10 @@
 
   // ---------- Main loop ----------
   function frame() {
+    // Re-arm FIRST so an exception in one frame can never kill the loop
+    requestAnimationFrame(frame);
     analyze();
     draw();
-    requestAnimationFrame(frame);
   }
   // seed the canvas dark so trails have something to fade from
   ctx.fillStyle = "#05060a";
