@@ -1,0 +1,34 @@
+# Neon Voice Visualizer
+
+A single-file, dependency-free music visualizer that reacts to your voice and
+audio peaks from a `.wav` file. Dark background, thin neon lines that expand and
+contract with the sound.
+
+## Use it
+
+Open `index.html` in any modern browser (Chrome, Firefox, Edge, Safari), then:
+
+- Click **Load .wav** — or drag & drop a `.wav` file anywhere on the page.
+- Playback starts automatically. Use **Play / Stop** or the **Space** bar.
+- Adjust **Sensitivity** to make the reaction stronger or calmer.
+
+No install, no server, no build step. Everything runs locally in the browser —
+your audio never leaves your machine.
+
+## How it reacts
+
+- **Web Audio API** decodes the WAV and runs a 2048-point FFT in real time.
+- The spectrum is split into **bass / mid / treble** bands; voice energy
+  (low-mid) drives most of the motion.
+- A fast **RMS + onset detector** on the waveform catches sudden **peaks** and
+  fires radiating neon bursts.
+
+## What you see
+
+- **Concentric neon rings** that expand and contract, each tuned to a frequency
+  band, wobbling with the live waveform.
+- A **radial "voice" line** traced from the raw waveform.
+- **Peak bursts** — spokes that flash out on strong transients.
+- A **core glow** that pulses with overall loudness.
+
+Built with plain HTML5 Canvas + the Web Audio API. No external dependencies.

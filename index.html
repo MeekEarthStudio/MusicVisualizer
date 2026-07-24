@@ -1,0 +1,549 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Neon Voice Visualizer</title>
+<style>
+  :root {
+    --bg: #05060a;
+    --panel: rgba(12, 14, 22, 0.72);
+    --neon-a: #00f6ff;
+    --neon-b: #ff2bd6;
+    --neon-c: #9d4bff;
+    --text: #cfe9ff;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    overflow: hidden;
+  }
+
+  #stage {
+    position: fixed;
+    inset: 0;
+    display: block;
+  }
+
+  #canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+
+  /* Control panel */
+  #panel {
+    position: absolute;
+    top: 18px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 12px 18px;
+    background: var(--panel);
+    border: 1px solid rgba(0, 246, 255, 0.25);
+    border-radius: 14px;
+    backdrop-filter: blur(10px);
+    box-shadow: 0 0 24px rgba(0, 246, 255, 0.12);
+    z-index: 10;
+    transition: opacity 0.5s ease;
+    user-select: none;
+  }
+
+  #panel.dim { opacity: 0.12; }
+  #panel.dim:hover { opacity: 1; }
+
+  .title {
+    font-size: 13px;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    color: var(--neon-a);
+    text-shadow: 0 0 8px rgba(0, 246, 255, 0.7);
+    white-space: nowrap;
+  }
+
+  button, label.filebtn {
+    appearance: none;
+    border: 1px solid rgba(0, 246, 255, 0.4);
+    background: rgba(0, 246, 255, 0.06);
+    color: var(--text);
+    padding: 8px 14px;
+    border-radius: 10px;
+    font-size: 13px;
+    cursor: pointer;
+    transition: all 0.2s ease;
+    white-space: nowrap;
+  }
+
+  button:hover, label.filebtn:hover {
+    background: rgba(0, 246, 255, 0.16);
+    box-shadow: 0 0 14px rgba(0, 246, 255, 0.35);
+  }
+
+  button:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+    box-shadow: none;
+  }
+
+  input[type="file"] { display: none; }
+
+  #filename {
+    font-size: 12px;
+    color: rgba(207, 233, 255, 0.65);
+    max-width: 180px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .sens {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 11px;
+    color: rgba(207, 233, 255, 0.7);
+  }
+
+  input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 90px;
+    height: 3px;
+    background: rgba(0, 246, 255, 0.25);
+    border-radius: 3px;
+    outline: none;
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 13px;
+    height: 13px;
+    border-radius: 50%;
+    background: var(--neon-a);
+    box-shadow: 0 0 8px var(--neon-a);
+    cursor: pointer;
+  }
+  input[type="range"]::-moz-range-thumb {
+    width: 13px;
+    height: 13px;
+    border: none;
+    border-radius: 50%;
+    background: var(--neon-a);
+    box-shadow: 0 0 8px var(--neon-a);
+    cursor: pointer;
+  }
+
+  /* Drop hint / empty state */
+  #hint {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    text-align: center;
+    pointer-events: none;
+    z-index: 5;
+    transition: opacity 0.6s ease;
+  }
+
+  #hint h1 {
+    margin: 0;
+    font-size: clamp(24px, 5vw, 48px);
+    font-weight: 600;
+    letter-spacing: 3px;
+    color: #fff;
+    text-shadow:
+      0 0 10px var(--neon-a),
+      0 0 24px rgba(157, 75, 255, 0.6);
+  }
+
+  #hint p {
+    margin: 0;
+    font-size: 14px;
+    color: rgba(207, 233, 255, 0.55);
+    letter-spacing: 1px;
+  }
+
+  #hint.hidden { opacity: 0; }
+
+  body.dragging #canvas { filter: brightness(1.4); }
+  body.dragging::after {
+    content: "";
+    position: fixed;
+    inset: 12px;
+    border: 2px dashed rgba(0, 246, 255, 0.6);
+    border-radius: 20px;
+    pointer-events: none;
+    z-index: 20;
+  }
+</style>
+</head>
+<body>
+  <div id="stage">
+    <canvas id="canvas"></canvas>
+
+    <div id="hint">
+      <h1>NEON VOICE</h1>
+      <p>Drop a .wav file anywhere &mdash; or use Load below</p>
+    </div>
+
+    <div id="panel" class="dim">
+      <span class="title">Neon Voice</span>
+      <label class="filebtn" for="fileInput">Load .wav</label>
+      <input type="file" id="fileInput" accept="audio/wav,audio/x-wav,.wav,audio/*" />
+      <button id="playBtn" disabled>Play</button>
+      <button id="stopBtn" disabled>Stop</button>
+      <span id="filename"></span>
+      <span class="sens">
+        Sensitivity
+        <input type="range" id="sens" min="0.4" max="3" step="0.05" value="1.2" />
+      </span>
+    </div>
+  </div>
+
+<script>
+(() => {
+  "use strict";
+
+  // ---------- DOM ----------
+  const canvas   = document.getElementById("canvas");
+  const ctx      = canvas.getContext("2d");
+  const fileInput= document.getElementById("fileInput");
+  const playBtn  = document.getElementById("playBtn");
+  const stopBtn  = document.getElementById("stopBtn");
+  const fnameEl  = document.getElementById("filename");
+  const sensEl   = document.getElementById("sens");
+  const hint     = document.getElementById("hint");
+  const panel    = document.getElementById("panel");
+
+  // ---------- Audio ----------
+  let audioCtx = null;
+  let analyser = null;
+  let sourceNode = null;       // current AudioBufferSourceNode
+  let audioBuffer = null;      // decoded WAV
+  let freqData = null;         // Uint8Array frequency bins
+  let timeData = null;         // Uint8Array waveform
+  let playing = false;
+  let startedAt = 0;           // audioCtx time when playback began
+  let pausedOffset = 0;        // not used for pause; kept for future
+
+  // ---------- Reactive state ----------
+  let sensitivity = parseFloat(sensEl.value);
+  let level = 0;               // smoothed overall loudness (0..1)
+  let bass = 0, mid = 0, treble = 0;
+  let peak = 0;                // decaying peak flash (0..1)
+  let lastRMS = 0;             // for onset/peak detection
+  let rotation = 0;
+
+  // ---------- Canvas sizing ----------
+  let W = 0, H = 0, DPR = 1, CX = 0, CY = 0;
+  function resize() {
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth;
+    H = window.innerHeight;
+    canvas.width  = Math.floor(W * DPR);
+    canvas.height = Math.floor(H * DPR);
+    canvas.style.width  = W + "px";
+    canvas.style.height = H + "px";
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    CX = W / 2;
+    CY = H / 2;
+  }
+  window.addEventListener("resize", resize);
+  resize();
+
+  // ---------- Audio setup ----------
+  function ensureAudio() {
+    if (audioCtx) return;
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    analyser = audioCtx.createAnalyser();
+    analyser.fftSize = 2048;
+    analyser.smoothingTimeConstant = 0.78;
+    analyser.connect(audioCtx.destination);
+    freqData = new Uint8Array(analyser.frequencyBinCount);
+    timeData = new Uint8Array(analyser.fftSize);
+  }
+
+  async function loadFile(file) {
+    if (!file) return;
+    ensureAudio();
+    fnameEl.textContent = file.name;
+    try {
+      const arrayBuf = await file.arrayBuffer();
+      audioBuffer = await audioCtx.decodeAudioData(arrayBuf);
+      playBtn.disabled = false;
+      stopBtn.disabled = true;
+      // auto-play once loaded for immediate feedback
+      startPlayback();
+    } catch (err) {
+      console.error(err);
+      fnameEl.textContent = "Could not decode file";
+    }
+  }
+
+  function startPlayback() {
+    if (!audioBuffer) return;
+    stopPlayback();          // clean up any existing source
+    if (audioCtx.state === "suspended") audioCtx.resume();
+
+    sourceNode = audioCtx.createBufferSource();
+    sourceNode.buffer = audioBuffer;
+    sourceNode.connect(analyser);
+    sourceNode.onended = () => {
+      if (playing) { // natural end
+        playing = false;
+        playBtn.disabled = false;
+        stopBtn.disabled = true;
+      }
+    };
+    startedAt = audioCtx.currentTime;
+    sourceNode.start(0);
+    playing = true;
+    playBtn.disabled = true;
+    stopBtn.disabled = false;
+    hideHint();
+  }
+
+  function stopPlayback() {
+    if (sourceNode) {
+      try { sourceNode.onended = null; sourceNode.stop(); } catch (e) {}
+      try { sourceNode.disconnect(); } catch (e) {}
+      sourceNode = null;
+    }
+    playing = false;
+    playBtn.disabled = !audioBuffer;
+    stopBtn.disabled = true;
+  }
+
+  function hideHint() { hint.classList.add("hidden"); }
+
+  // ---------- UI events ----------
+  fileInput.addEventListener("change", (e) => {
+    const f = e.target.files && e.target.files[0];
+    if (f) loadFile(f);
+  });
+  playBtn.addEventListener("click", startPlayback);
+  stopBtn.addEventListener("click", stopPlayback);
+  sensEl.addEventListener("input", () => { sensitivity = parseFloat(sensEl.value); });
+
+  // Drag & drop anywhere
+  ["dragenter", "dragover"].forEach(ev =>
+    window.addEventListener(ev, (e) => {
+      e.preventDefault();
+      document.body.classList.add("dragging");
+    })
+  );
+  ["dragleave", "drop"].forEach(ev =>
+    window.addEventListener(ev, (e) => {
+      e.preventDefault();
+      if (ev === "dragleave" && e.relatedTarget) return;
+      document.body.classList.remove("dragging");
+    })
+  );
+  window.addEventListener("drop", (e) => {
+    e.preventDefault();
+    const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (f) loadFile(f);
+  });
+
+  // Auto-dim the panel while active; wake on mouse move
+  let dimTimer = null;
+  function wakePanel() {
+    panel.classList.remove("dim");
+    clearTimeout(dimTimer);
+    dimTimer = setTimeout(() => {
+      if (playing) panel.classList.add("dim");
+    }, 2600);
+  }
+  window.addEventListener("mousemove", wakePanel);
+  window.addEventListener("keydown", (e) => {
+    if (e.code === "Space") { e.preventDefault(); playing ? stopPlayback() : startPlayback(); }
+    wakePanel();
+  });
+
+  // ---------- Analysis ----------
+  // Split the frequency spectrum into weighted bands and compute a
+  // fast RMS from the waveform for punchy peak/onset detection.
+  function analyze() {
+    if (!analyser || !playing) {
+      // decay everything smoothly toward rest when idle
+      level *= 0.92; bass *= 0.92; mid *= 0.92; treble *= 0.92;
+      peak  *= 0.90;
+      return;
+    }
+
+    analyser.getByteFrequencyData(freqData);
+    analyser.getByteTimeDomainData(timeData);
+
+    const bins = freqData.length;
+    // Voice energy sits mostly in low-mid range; weight bands accordingly.
+    const bassEnd   = Math.floor(bins * 0.08);
+    const midEnd    = Math.floor(bins * 0.35);
+
+    let bSum = 0, mSum = 0, tSum = 0;
+    for (let i = 0; i < bins; i++) {
+      const v = freqData[i] / 255;
+      if (i < bassEnd)      bSum += v;
+      else if (i < midEnd)  mSum += v;
+      else                  tSum += v;
+    }
+    const nBass = bassEnd, nMid = (midEnd - bassEnd), nTre = (bins - midEnd);
+    const targetBass = (bSum / nBass) * sensitivity;
+    const targetMid  = (mSum / nMid) * sensitivity;
+    const targetTre  = (tSum / nTre) * sensitivity;
+
+    // RMS from waveform → loudness + transient detection
+    let sumSq = 0;
+    for (let i = 0; i < timeData.length; i++) {
+      const s = (timeData[i] - 128) / 128;
+      sumSq += s * s;
+    }
+    const rms = Math.sqrt(sumSq / timeData.length) * sensitivity;
+
+    // Smooth the bands (attack faster than release for liveliness)
+    const smooth = (cur, tgt) => cur + (tgt - cur) * (tgt > cur ? 0.5 : 0.12);
+    bass   = smooth(bass, targetBass);
+    mid    = smooth(mid, targetMid);
+    treble = smooth(treble, targetTre);
+    level  = smooth(level, rms);
+
+    // Peak / onset: sudden jump in RMS → flash
+    const delta = rms - lastRMS;
+    if (delta > 0.06) peak = Math.min(1, peak + delta * 3.2);
+    lastRMS = rms;
+    peak *= 0.90; // decay
+  }
+
+  // ---------- Rendering ----------
+  // Concentric neon rings whose radius expands/contracts with the audio,
+  // plus a radial waveform "voice" line and peak burst flashes.
+  const RINGS = 5;
+  const BASE_RADIUS = () => Math.min(W, H) * 0.14;
+
+  function draw() {
+    // Trailing fade for smooth motion trails on the dark background
+    ctx.globalCompositeOperation = "source-over";
+    ctx.fillStyle = "rgba(5, 6, 10, 0.22)";
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.globalCompositeOperation = "lighter"; // additive neon glow
+
+    const baseR = BASE_RADIUS();
+    const energy = Math.min(1.4, level + bass * 0.6);
+    rotation += 0.0016 + energy * 0.01;
+
+    // --- Concentric expanding/contracting rings ---
+    for (let r = 0; r < RINGS; r++) {
+      const t = r / (RINGS - 1);
+      // each ring reacts to a different band
+      const band = t < 0.34 ? bass : (t < 0.7 ? mid : treble);
+      const radius = baseR + t * baseR * 2.4 + band * baseR * 2.2 + peak * baseR * 1.1;
+      const hue = 190 + t * 130 + peak * 40;         // cyan → magenta
+      const alpha = 0.5 + band * 0.5;
+      const lw = 1 + band * 2.2 + peak * 1.5;        // thin lines that swell
+
+      ctx.beginPath();
+      // slightly wobbly ring driven by the waveform for organic motion
+      const segs = 120;
+      for (let i = 0; i <= segs; i++) {
+        const ang = (i / segs) * Math.PI * 2 + rotation * (r % 2 ? -1 : 1);
+        const wobIdx = (i * 3) % timeData.length;
+        const wob = timeData ? ((timeData[wobIdx] - 128) / 128) : 0;
+        const rr = radius + wob * (6 + band * 26);
+        const x = CX + Math.cos(ang) * rr;
+        const y = CY + Math.sin(ang) * rr;
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.closePath();
+      ctx.strokeStyle = `hsla(${hue}, 100%, 62%, ${alpha})`;
+      ctx.lineWidth = lw;
+      ctx.shadowBlur = 16 + band * 26 + peak * 20;
+      ctx.shadowColor = `hsla(${hue}, 100%, 60%, 0.9)`;
+      ctx.stroke();
+    }
+
+    // --- Radial "voice" waveform line ---
+    if (timeData) {
+      ctx.beginPath();
+      const N = timeData.length;
+      const inner = baseR * 0.55;
+      for (let i = 0; i <= N; i++) {
+        const idx = i % N;
+        const ang = (i / N) * Math.PI * 2 - rotation * 0.6;
+        const s = (timeData[idx] - 128) / 128;
+        const rr = inner + s * (baseR * 0.9) * (0.6 + level * 1.4);
+        const x = CX + Math.cos(ang) * rr;
+        const y = CY + Math.sin(ang) * rr;
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      const vhue = 300 - mid * 80;
+      ctx.strokeStyle = `hsla(${vhue}, 100%, 70%, 0.85)`;
+      ctx.lineWidth = 1.4 + level * 2.2;
+      ctx.shadowBlur = 18 + level * 30;
+      ctx.shadowColor = `hsla(${vhue}, 100%, 65%, 0.9)`;
+      ctx.stroke();
+    }
+
+    // --- Peak burst: radiating spokes on strong transients ---
+    if (peak > 0.04) {
+      const spokes = 24;
+      const len = baseR * (1.4 + peak * 3.2);
+      ctx.lineWidth = 1 + peak * 1.5;
+      for (let i = 0; i < spokes; i++) {
+        const ang = (i / spokes) * Math.PI * 2 + rotation;
+        const r0 = baseR * 0.9;
+        const x0 = CX + Math.cos(ang) * r0;
+        const y0 = CY + Math.sin(ang) * r0;
+        const x1 = CX + Math.cos(ang) * (r0 + len);
+        const y1 = CY + Math.sin(ang) * (r0 + len);
+        ctx.beginPath();
+        ctx.moveTo(x0, y0);
+        ctx.lineTo(x1, y1);
+        const h = 180 + i * 6 + peak * 60;
+        ctx.strokeStyle = `hsla(${h}, 100%, 70%, ${peak * 0.8})`;
+        ctx.shadowBlur = 24 * peak;
+        ctx.shadowColor = `hsla(${h}, 100%, 65%, 1)`;
+        ctx.stroke();
+      }
+    }
+
+    // --- Core glow dot that pulses with loudness ---
+    const coreR = 3 + level * 22 + peak * 16;
+    const grad = ctx.createRadialGradient(CX, CY, 0, CX, CY, coreR * 2.2);
+    grad.addColorStop(0, `hsla(190, 100%, 80%, ${0.5 + level})`);
+    grad.addColorStop(1, "hsla(280, 100%, 60%, 0)");
+    ctx.fillStyle = grad;
+    ctx.shadowBlur = 0;
+    ctx.beginPath();
+    ctx.arc(CX, CY, coreR * 2.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.shadowBlur = 0;
+    ctx.globalCompositeOperation = "source-over";
+  }
+
+  // ---------- Main loop ----------
+  function frame() {
+    analyze();
+    draw();
+    requestAnimationFrame(frame);
+  }
+  // seed the canvas dark so trails have something to fade from
+  ctx.fillStyle = "#05060a";
+  ctx.fillRect(0, 0, W, H);
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
