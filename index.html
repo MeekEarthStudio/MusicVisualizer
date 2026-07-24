@@ -96,6 +96,19 @@
 
   input[type="file"] { display: none; }
 
+  /* Export button while recording: pulsing red neon */
+  #exportBtn.rec {
+    border-color: rgba(255, 60, 90, 0.7);
+    color: #ffd7de;
+    background: rgba(255, 60, 90, 0.12);
+    box-shadow: 0 0 14px rgba(255, 60, 90, 0.5);
+    animation: recpulse 1.2s ease-in-out infinite;
+  }
+  @keyframes recpulse {
+    0%, 100% { box-shadow: 0 0 8px rgba(255, 60, 90, 0.35); }
+    50%      { box-shadow: 0 0 20px rgba(255, 60, 90, 0.75); }
+  }
+
   #filename {
     font-size: 12px;
     color: rgba(207, 233, 255, 0.65);
@@ -204,6 +217,7 @@
       <input type="file" id="fileInput" accept="audio/wav,audio/x-wav,.wav,audio/*" />
       <button id="playBtn" disabled>Play</button>
       <button id="stopBtn" disabled>Stop</button>
+      <button id="exportBtn" disabled>Export MP4</button>
       <span id="filename"></span>
       <span class="sens">
         Sensitivity
@@ -222,6 +236,7 @@
   const fileInput= document.getElementById("fileInput");
   const playBtn  = document.getElementById("playBtn");
   const stopBtn  = document.getElementById("stopBtn");
+  const exportBtn= document.getElementById("exportBtn");
   const fnameEl  = document.getElementById("filename");
   const sensEl   = document.getElementById("sens");
   const hint     = document.getElementById("hint");
@@ -237,6 +252,38 @@
   let playing = false;
   let startedAt = 0;           // audioCtx time when playback began
   let pausedOffset = 0;        // not used for pause; kept for future
+
+  // ---------- Export (video recording) ----------
+  let recorder = null;         // MediaRecorder while exporting
+  let recChunks = [];
+  let recDest = null;          // MediaStreamAudioDestinationNode
+  let exporting = false;
+
+  // Prefer real MP4 (H.264/AAC); fall back to WebM where the browser
+  // can't encode MP4 (e.g. Firefox). Detected once so the button label
+  // is honest about what it will produce.
+  function pickMime() {
+    if (!window.MediaRecorder) return "";
+    const candidates = [
+      'video/mp4;codecs="avc1.42E01E,mp4a.40.2"',
+      "video/mp4",
+      'video/webm;codecs="vp9,opus"',
+      "video/webm"
+    ];
+    for (const c of candidates) {
+      if (MediaRecorder.isTypeSupported(c)) return c;
+    }
+    return "";
+  }
+  const EXPORT_MIME = pickMime();
+  const EXPORT_IS_MP4 = EXPORT_MIME.includes("mp4");
+  if (!EXPORT_MIME) {
+    exportBtn.textContent = "Export N/A";
+    exportBtn.title = "This browser does not support MediaRecorder video capture";
+  } else if (!EXPORT_IS_MP4) {
+    exportBtn.textContent = "Export WebM";
+    exportBtn.title = "This browser can't encode MP4; exporting WebM instead";
+  }
 
   // ---------- Reactive state ----------
   let sensitivity = parseFloat(sensEl.value);
@@ -284,6 +331,7 @@
       audioBuffer = await audioCtx.decodeAudioData(arrayBuf);
       playBtn.disabled = false;
       stopBtn.disabled = true;
+      exportBtn.disabled = !EXPORT_MIME;
       // auto-play once loaded for immediate feedback
       startPlayback();
     } catch (err) {
@@ -305,6 +353,7 @@
         playing = false;
         playBtn.disabled = false;
         stopBtn.disabled = true;
+        if (exporting) finishRecording(); // song over → save the video
       }
     };
     startedAt = audioCtx.currentTime;
@@ -324,6 +373,78 @@
     playing = false;
     playBtn.disabled = !audioBuffer;
     stopBtn.disabled = true;
+    if (exporting) finishRecording(); // manual stop → save what we have
+  }
+
+  // ---------- Export flow ----------
+  // Records the canvas (60fps) plus the audio graph in real time while
+  // the track plays from the start, then downloads the result.
+  function startExport() {
+    if (!audioBuffer || exporting || !EXPORT_MIME) return;
+    ensureAudio();
+
+    // Route the analysed audio into a recordable stream (still audible:
+    // analyser stays connected to the speakers). connect() between the
+    // same pair of nodes is idempotent, so re-exporting is safe.
+    if (!recDest) recDest = audioCtx.createMediaStreamDestination();
+    analyser.connect(recDest);
+
+    const canvasStream = canvas.captureStream(60);
+    const stream = new MediaStream([
+      ...canvasStream.getVideoTracks(),
+      ...recDest.stream.getAudioTracks()
+    ]);
+
+    recChunks = [];
+    try {
+      recorder = new MediaRecorder(stream, {
+        mimeType: EXPORT_MIME,
+        videoBitsPerSecond: 8_000_000
+      });
+    } catch (err) {
+      console.error(err);
+      fnameEl.textContent = "Recording not supported here";
+      return;
+    }
+    recorder.ondataavailable = (e) => { if (e.data && e.data.size) recChunks.push(e.data); };
+    recorder.onstop = saveRecording;
+
+    // Restart playback from the top BEFORE arming the exporting flag:
+    // startPlayback() calls stopPlayback(), which would otherwise see
+    // exporting=true and finish the recording before it began.
+    startPlayback();
+
+    exporting = true;
+    exportBtn.classList.add("rec");
+    exportBtn.textContent = "Stop & Save";
+    recorder.start(250);  // gather chunks as we go
+  }
+
+  function finishRecording() {
+    exporting = false; // saveRecording fires via recorder.onstop
+    if (recorder && recorder.state !== "inactive") recorder.stop();
+  }
+
+  function saveRecording() {
+    const mime = (recorder && recorder.mimeType) || EXPORT_MIME;
+    const blob = new Blob(recChunks, { type: mime });
+    recChunks = [];
+    recorder = null;
+
+    const base = (fnameEl.textContent || "visualizer").replace(/\.wav$/i, "") || "visualizer";
+    const ext = mime.includes("mp4") ? ".mp4" : ".webm";
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = base + "-neon" + ext;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+
+    exportBtn.classList.remove("rec");
+    exportBtn.textContent = EXPORT_IS_MP4 ? "Export MP4" : "Export WebM";
+    exportBtn.disabled = !audioBuffer;
   }
 
   function hideHint() { hint.classList.add("hidden"); }
@@ -335,6 +456,10 @@
   });
   playBtn.addEventListener("click", startPlayback);
   stopBtn.addEventListener("click", stopPlayback);
+  exportBtn.addEventListener("click", () => {
+    if (exporting) finishRecording(); // stop early, keep what's recorded
+    else startExport();
+  });
   sensEl.addEventListener("input", () => { sensitivity = parseFloat(sensEl.value); });
 
   // Drag & drop anywhere

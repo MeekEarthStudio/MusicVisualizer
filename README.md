@@ -11,6 +11,15 @@ Open `index.html` in any modern browser (Chrome, Firefox, Edge, Safari), then:
 - Click **Load .wav** — or drag & drop a `.wav` file anywhere on the page.
 - Playback starts automatically. Use **Play / Stop** or the **Space** bar.
 - Adjust **Sensitivity** to make the reaction stronger or calmer.
+- Click **Export MP4** to record the visualization as a video. The track
+  replays from the start while the canvas + audio are captured in real time;
+  when it ends (or you click **Stop & Save**), the video downloads
+  automatically as `<name>-neon.mp4`.
+
+> **Note on formats:** MP4 (H.264/AAC) export requires a browser whose
+> `MediaRecorder` can encode MP4 — current Chrome, Edge, and Safari can.
+> On browsers that can't (e.g. Firefox), the button reads **Export WebM**
+> and saves a `.webm` instead.
 
 No install, no server, no build step. Everything runs locally in the browser —
 your audio never leaves your machine.
