@@ -291,7 +291,7 @@
   let bass = 0, mid = 0, treble = 0;
   let peak = 0;                // decaying peak flash (0..1)
   let lastRMS = 0;             // for onset/peak detection
-  let rotation = 0;
+  let rotX = 0, rotY = 0, rotZ = 0;  // cube orientation
 
   // ---------- Canvas sizing ----------
   let W = 0, H = 0, DPR = 1, CX = 0, CY = 0;
@@ -551,10 +551,62 @@
   }
 
   // ---------- Rendering ----------
-  // Concentric neon rings whose radius expands/contracts with the audio,
-  // plus a radial waveform "voice" line and peak burst flashes.
-  const RINGS = 5;
-  const BASE_RADIUS = () => Math.min(W, H) * 0.14;
+  // A rotating 3D wireframe cube drawn with thin neon lines. Three nested
+  // cubes react to bass/mid/treble: each expands/contracts with its band,
+  // edges wobble with the live waveform, and corners fire rays on peaks.
+  const VERTS = [
+    [-1, -1, -1], [1, -1, -1], [1, 1, -1], [-1, 1, -1],
+    [-1, -1,  1], [1, -1,  1], [1, 1,  1], [-1, 1,  1]
+  ];
+  const EDGES = [
+    [0, 1], [1, 2], [2, 3], [3, 0],   // back face
+    [4, 5], [5, 6], [6, 7], [7, 4],   // front face
+    [0, 4], [1, 5], [2, 6], [3, 7]    // connectors
+  ];
+  const FOV = 4.2;                     // camera distance in cube units
+  const BASE_SIZE = () => Math.min(W, H) * 0.12;
+
+  function projectVert(v, ax, ay, az, size) {
+    let [x, y, z] = v;
+    let c, s, t;
+    c = Math.cos(ax); s = Math.sin(ax);            // rotate around X
+    t = y * c - z * s; z = y * s + z * c; y = t;
+    c = Math.cos(ay); s = Math.sin(ay);            // rotate around Y
+    t = x * c + z * s; z = -x * s + z * c; x = t;
+    c = Math.cos(az); s = Math.sin(az);            // rotate around Z
+    t = x * c - y * s; y = x * s + y * c; x = t;
+    const p = FOV / (FOV - z);                     // perspective
+    return { x: CX + x * size * p, y: CY + y * size * p, d: p };
+  }
+
+  function drawCube(size, ax, ay, az, hue, band, wobAmp, alpha, lw) {
+    const pts = VERTS.map(v => projectVert(v, ax, ay, az, size));
+    // one path for all 12 edges → a single glow stroke per cube (fast)
+    ctx.beginPath();
+    for (let e = 0; e < EDGES.length; e++) {
+      const a = pts[EDGES[e][0]], b = pts[EDGES[e][1]];
+      const dx = b.x - a.x, dy = b.y - a.y;
+      const L = Math.hypot(dx, dy) || 1;
+      const nx = -dy / L, ny = dx / L;             // screen normal for wobble
+      const S = 12;                                // subdivisions per edge
+      for (let i = 0; i <= S; i++) {
+        const t = i / S;
+        let off = 0;
+        if (i > 0 && i < S && timeData) {          // endpoints stay pinned
+          off = ((timeData[(e * 173 + i * 7) % timeData.length] - 128) / 128) * wobAmp;
+        }
+        const x = a.x + dx * t + nx * off;
+        const y = a.y + dy * t + ny * off;
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+    }
+    ctx.strokeStyle = `hsla(${hue}, 100%, 62%, ${alpha})`;
+    ctx.lineWidth = lw;
+    ctx.shadowBlur = 14 + band * 26 + peak * 18;
+    ctx.shadowColor = `hsla(${hue}, 100%, 60%, 0.9)`;
+    ctx.stroke();
+    return pts;
+  }
 
   function draw() {
     // Trailing fade for smooth motion trails on the dark background
@@ -564,80 +616,45 @@
 
     ctx.globalCompositeOperation = "lighter"; // additive neon glow
 
-    const baseR = BASE_RADIUS();
+    const base = BASE_SIZE();
     const energy = Math.min(1.4, level + bass * 0.6);
-    rotation += 0.0016 + energy * 0.01;
+    rotX += 0.0035 + energy * 0.006;
+    rotY += 0.0052 + energy * 0.009;
+    rotZ += 0.0021 + energy * 0.004;
 
-    // --- Concentric expanding/contracting rings ---
-    for (let r = 0; r < RINGS; r++) {
-      const t = r / (RINGS - 1);
-      // each ring reacts to a different band
-      const band = t < 0.34 ? bass : (t < 0.7 ? mid : treble);
-      const radius = baseR + t * baseR * 2.4 + band * baseR * 2.2 + peak * baseR * 1.1;
-      const hue = 190 + t * 130 + peak * 40;         // cyan → magenta
-      const alpha = 0.5 + band * 0.5;
-      const lw = 1 + band * 2.2 + peak * 1.5;        // thin lines that swell
-
-      ctx.beginPath();
-      // slightly wobbly ring driven by the waveform for organic motion
-      const segs = 120;
-      for (let i = 0; i <= segs; i++) {
-        const ang = (i / segs) * Math.PI * 2 + rotation * (r % 2 ? -1 : 1);
-        // timeData is null until a file is loaded — guard BEFORE indexing
-        const wob = timeData ? ((timeData[(i * 3) % timeData.length] - 128) / 128) : 0;
-        const rr = radius + wob * (6 + band * 26);
-        const x = CX + Math.cos(ang) * rr;
-        const y = CY + Math.sin(ang) * rr;
-        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-      }
-      ctx.closePath();
-      ctx.strokeStyle = `hsla(${hue}, 100%, 62%, ${alpha})`;
-      ctx.lineWidth = lw;
-      ctx.shadowBlur = 16 + band * 26 + peak * 20;
-      ctx.shadowColor = `hsla(${hue}, 100%, 60%, 0.9)`;
-      ctx.stroke();
+    // outer cube rides the bass, middle the mids, inner the treble;
+    // counter-rotating directions keep the nesting readable
+    const cubes = [
+      { k: 1.30, band: bass,   hue: 190, dir:  1.0, wob: 4 + bass * 20 },
+      { k: 0.85, band: mid,    hue: 265, dir: -0.7, wob: 3 + mid * 16 },
+      { k: 0.48, band: treble, hue: 320, dir:  1.4, wob: 2 + treble * 12 }
+    ];
+    let outerPts = null;
+    for (const cb of cubes) {
+      // capped expansion keeps the full cube silhouette inside the viewport
+      const size = base * cb.k * (1 + cb.band * 0.55 + peak * 0.25);
+      const pts = drawCube(
+        size, rotX * cb.dir, rotY * cb.dir, rotZ * cb.dir,
+        cb.hue + peak * 40, cb.band, cb.wob,
+        0.5 + cb.band * 0.5, 1 + cb.band * 2 + peak * 1.2
+      );
+      if (!outerPts) outerPts = pts;
     }
 
-    // --- Radial "voice" waveform line ---
-    if (timeData) {
-      ctx.beginPath();
-      const N = timeData.length;
-      const inner = baseR * 0.55;
-      for (let i = 0; i <= N; i++) {
-        const idx = i % N;
-        const ang = (i / N) * Math.PI * 2 - rotation * 0.6;
-        const s = (timeData[idx] - 128) / 128;
-        const rr = inner + s * (baseR * 0.9) * (0.6 + level * 1.4);
-        const x = CX + Math.cos(ang) * rr;
-        const y = CY + Math.sin(ang) * rr;
-        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-      }
-      const vhue = 300 - mid * 80;
-      ctx.strokeStyle = `hsla(${vhue}, 100%, 70%, 0.85)`;
-      ctx.lineWidth = 1.4 + level * 2.2;
-      ctx.shadowBlur = 18 + level * 30;
-      ctx.shadowColor = `hsla(${vhue}, 100%, 65%, 0.9)`;
-      ctx.stroke();
-    }
-
-    // --- Peak burst: radiating spokes on strong transients ---
-    if (peak > 0.04) {
-      const spokes = 24;
-      const len = baseR * (1.4 + peak * 3.2);
-      ctx.lineWidth = 1 + peak * 1.5;
-      for (let i = 0; i < spokes; i++) {
-        const ang = (i / spokes) * Math.PI * 2 + rotation;
-        const r0 = baseR * 0.9;
-        const x0 = CX + Math.cos(ang) * r0;
-        const y0 = CY + Math.sin(ang) * r0;
-        const x1 = CX + Math.cos(ang) * (r0 + len);
-        const y1 = CY + Math.sin(ang) * (r0 + len);
+    // --- Peak burst: rays shooting out from the outer cube's corners ---
+    if (peak > 0.04 && outerPts) {
+      ctx.lineWidth = 1 + peak * 1.4;
+      for (let i = 0; i < outerPts.length; i++) {
+        const p = outerPts[i];
+        const dx = p.x - CX, dy = p.y - CY;
+        const L = Math.hypot(dx, dy) || 1;
+        const ext = base * peak * (2.2 + (i % 3) * 0.5);
         ctx.beginPath();
-        ctx.moveTo(x0, y0);
-        ctx.lineTo(x1, y1);
-        const h = 180 + i * 6 + peak * 60;
-        ctx.strokeStyle = `hsla(${h}, 100%, 70%, ${peak * 0.8})`;
-        ctx.shadowBlur = 24 * peak;
+        ctx.moveTo(p.x, p.y);
+        ctx.lineTo(p.x + (dx / L) * ext, p.y + (dy / L) * ext);
+        const h = 180 + i * 16 + peak * 60;
+        ctx.strokeStyle = `hsla(${h}, 100%, 70%, ${peak * 0.85})`;
+        ctx.shadowBlur = 26 * peak;
         ctx.shadowColor = `hsla(${h}, 100%, 65%, 1)`;
         ctx.stroke();
       }

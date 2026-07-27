@@ -34,10 +34,13 @@ your audio never leaves your machine.
 
 ## What you see
 
-- **Concentric neon rings** that expand and contract, each tuned to a frequency
-  band, wobbling with the live waveform.
-- A **radial "voice" line** traced from the raw waveform.
-- **Peak bursts** — spokes that flash out on strong transients.
+- A **rotating 3D wireframe cube** of thin neon lines — three nested cubes,
+  actually: the outer rides the bass, the middle the mids, the inner the
+  treble, each expanding and contracting with its band.
+- The cubes **counter-rotate**, and their edges **wobble with the live
+  waveform** for organic motion.
+- **Peak bursts** — rays that shoot out from the cube's corners on strong
+  transients.
 - A **core glow** that pulses with overall loudness.
 
 Built with plain HTML5 Canvas + the Web Audio API. No external dependencies.
